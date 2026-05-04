@@ -27,6 +27,8 @@ This repository is currently in the project skeleton phase. Complex gateway and 
 - Demo tool executor for `tools/list` and mock `tools/call` results.
 - Storage abstraction for tool-call traces, events, security incidents, and approval requests.
 - MySQL trace storage when `libmysqlclient` is available; ConsoleStorage fallback when MySQL is disabled or unavailable.
+- Rate limiter abstraction with Redis+hiredis support when available and InMemoryRateLimiter fallback.
+- Per-minute tool-call rate limiting by `agent_name + tool_name`.
 - JSON configuration using nlohmann_json.
 - fmt available for formatted errors and future diagnostics.
 
@@ -47,6 +49,12 @@ sudo apt install default-libmysqlclient-dev
 ```
 
 If the MySQL client library is not available at build time, MCPGuard still builds with ConsoleStorage. If MySQL is enabled in config but the server connection fails at runtime, the proxy logs a warning and falls back to ConsoleStorage instead of crashing.
+
+Redis rate limiting is an optional enhancement. If hiredis is not available at build time, or Redis is unavailable at runtime, MCPGuard logs a warning and uses InMemoryRateLimiter. On Debian/Ubuntu, install hiredis with:
+
+```sh
+sudo apt install libhiredis-dev
+```
 
 ## Run
 
@@ -86,6 +94,14 @@ Default configuration lives at `config/mcpguard.json`.
     "database": "mcpguard",
     "user": "mcpguard",
     "password": "mcpguard"
+  },
+  "redis": {
+    "enabled": true,
+    "host": "127.0.0.1",
+    "port": 6379
+  },
+  "rate_limit": {
+    "tool_calls_per_minute": 60
   }
 }
 ```

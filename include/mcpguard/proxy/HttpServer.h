@@ -2,6 +2,7 @@
 
 #include <mcpguard/config/ConfigLoader.h>
 #include <mcpguard/mcp/JsonRpcRequest.h>
+#include <mcpguard/redis/RateLimiter.h>
 #include <mcpguard/storage/Storage.h>
 
 #include <memory>
@@ -22,6 +23,7 @@ private:
 
     config::AppConfig config_;
     std::shared_ptr<storage::Storage> storage_;
+    std::shared_ptr<redis::RateLimiter> rate_limiter_;
 };
 
 }  // namespace mcpguard::proxy

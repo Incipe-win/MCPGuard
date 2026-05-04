@@ -1,0 +1,43 @@
+{
+  "server": {
+    "listen_host": "127.0.0.1",
+    "listen_port": 8787
+  },
+  "log": {
+    "level": "info"
+  },
+  "mysql": {
+    "enabled": true,
+    "host": "127.0.0.1",
+    "port": 3306,
+    "database": "mcpguard",
+    "user": "mcpguard",
+    "password": "mcpguard"
+  },
+  "redis": {
+    "enabled": true,
+    "host": "127.0.0.1",
+    "port": 6379
+  },
+  "rate_limit": {
+    "tool_calls_per_minute": 2
+  },
+  "rules": [
+    {
+      "tool": "shell.run",
+      "action": "block",
+      "reason": "Shell execution is disabled by default"
+    },
+    {
+      "tool": "filesystem.read_file",
+      "action": "allow",
+      "allow_paths": ["./workspace"],
+      "deny_patterns": [".env", "id_rsa", "secrets", "*.pem"]
+    },
+    {
+      "tool": "filesystem.write_file",
+      "action": "require_approval",
+      "reason": "Writing files requires approval"
+    }
+  ]
+}

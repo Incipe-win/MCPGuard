@@ -5,6 +5,7 @@
 #include <mcpguard/mcp/ToolCall.h>
 #include <mcpguard/policy/PolicyAction.h>
 #include <mcpguard/policy/PolicyEngine.h>
+#include <mcpguard/redis/RateLimiterFactory.h>
 #include <mcpguard/scanner/SecretScanner.h>
 #include <mcpguard/storage/StorageFactory.h>
 #include <mcpguard/util/Logger.h>
@@ -27,6 +28,9 @@ namespace beast = boost::beast;
 namespace http = beast::http;
 namespace net = boost::asio;
 using tcp = net::ip::tcp;
+
+constexpr const char* kDefaultAgentName = "local-agent";
+constexpr const char* kServerName = "mcpguard";
 
 http::response<http::string_body> makeHttpResponse(
     http::status status,
@@ -78,7 +82,9 @@ nlohmann::json redactedArgumentsJson(const scanner::SecretScanner& secret_scanne
 }  // namespace
 
 HttpServer::HttpServer(config::AppConfig config)
-    : config_(std::move(config)), storage_(storage::createStorage(config_)) {}
+    : config_(std::move(config)),
+      storage_(storage::createStorage(config_)),
+      rate_limiter_(redis::createRateLimiter(config_)) {}
 
 void HttpServer::run() {
     net::io_context io_context{1};
@@ -161,37 +167,19 @@ std::string HttpServer::handleToolsCall(const mcp::JsonRpcRequest& request) cons
     try {
         const auto tool_call = mcp::ToolCall::fromRequest(request);
         tool_name = tool_call.toolName();
+        const auto rate_limit_key = fmt::format("agent:{}:tool:{}", kDefaultAgentName, tool_name);
 
-        const auto secret_scanner = scanner::SecretScanner{};
-        const auto secret_findings = secret_scanner.scan(tool_call.arguments().dump());
-        for (const auto& finding : secret_findings) {
-            storage_->insertSecurityIncident({
-                trace_id,
-                finding.type,
-                finding.severity,
-                "Secret detected in tool call arguments",
-                finding.masked_value,
-            });
-            storage_->insertToolCallEvent({
-                trace_id,
-                "secret_detected",
-                {
-                    {"type", finding.type},
-                    {"severity", finding.severity},
-                    {"masked_value", finding.masked_value},
-                },
-            });
-        }
-
-        decision = policy::PolicyEngine{config_.rules}.evaluate(tool_call);
-
-        if (decision.action == policy::PolicyAction::Allow) {
-            response_body = mcp::JsonRpcResponse::success(request.id(), executor::DemoToolExecutor{}.execute(tool_call)).toJson().dump();
-        } else if (decision.action == policy::PolicyAction::RequireApproval) {
+        if (!rate_limiter_->allow(rate_limit_key, config_.rate_limit.tool_calls_per_minute, 60)) {
+            decision = policy::PolicyDecision{
+                policy::PolicyAction::Block,
+                "rate limit exceeded",
+                {},
+                "high",
+            };
             response_body = jsonRpcError(
                 request.id(),
-                -32001,
-                "Approval required",
+                -32002,
+                "Rate limit exceeded",
                 {
                     {"trace_id", trace_id},
                     {"reason", decision.reason},
@@ -199,40 +187,88 @@ std::string HttpServer::handleToolsCall(const mcp::JsonRpcRequest& request) cons
                 });
             storage_->insertToolCallEvent({
                 trace_id,
-                "policy_decision",
+                "rate_limit_exceeded",
                 {
-                    {"decision", policy::toString(decision.action)},
-                    {"reason", decision.reason},
-                    {"risk_level", decision.risk_level},
+                    {"agent_name", kDefaultAgentName},
                     {"tool_name", tool_name},
+                    {"limit", config_.rate_limit.tool_calls_per_minute},
+                    {"window_seconds", 60},
                 },
-            });
-            storage_->insertApprovalRequest({
-                trace_id,
-                tool_name,
-                redactedArgumentsJson(secret_scanner, tool_call.arguments()),
-                "pending",
             });
         } else {
-            response_body = jsonRpcError(
-                request.id(),
-                -32000,
-                "Blocked by policy",
-                {
-                    {"trace_id", trace_id},
-                    {"reason", decision.reason},
-                    {"risk_level", decision.risk_level},
+            const auto secret_scanner = scanner::SecretScanner{};
+            const auto secret_findings = secret_scanner.scan(tool_call.arguments().dump());
+            for (const auto& finding : secret_findings) {
+                storage_->insertSecurityIncident({
+                    trace_id,
+                    finding.type,
+                    finding.severity,
+                    "Secret detected in tool call arguments",
+                    finding.masked_value,
                 });
-            storage_->insertToolCallEvent({
-                trace_id,
-                "policy_decision",
-                {
-                    {"decision", policy::toString(decision.action)},
-                    {"reason", decision.reason},
-                    {"risk_level", decision.risk_level},
-                    {"tool_name", tool_name},
-                },
-            });
+                storage_->insertToolCallEvent({
+                    trace_id,
+                    "secret_detected",
+                    {
+                        {"type", finding.type},
+                        {"severity", finding.severity},
+                        {"masked_value", finding.masked_value},
+                    },
+                });
+            }
+
+            decision = policy::PolicyEngine{config_.rules}.evaluate(tool_call);
+
+            if (decision.action == policy::PolicyAction::Allow) {
+                response_body =
+                    mcp::JsonRpcResponse::success(request.id(), executor::DemoToolExecutor{}.execute(tool_call)).toJson().dump();
+            } else if (decision.action == policy::PolicyAction::RequireApproval) {
+                response_body = jsonRpcError(
+                    request.id(),
+                    -32001,
+                    "Approval required",
+                    {
+                        {"trace_id", trace_id},
+                        {"reason", decision.reason},
+                        {"risk_level", decision.risk_level},
+                    });
+                storage_->insertToolCallEvent({
+                    trace_id,
+                    "policy_decision",
+                    {
+                        {"decision", policy::toString(decision.action)},
+                        {"reason", decision.reason},
+                        {"risk_level", decision.risk_level},
+                        {"tool_name", tool_name},
+                    },
+                });
+                storage_->insertApprovalRequest({
+                    trace_id,
+                    tool_name,
+                    redactedArgumentsJson(secret_scanner, tool_call.arguments()),
+                    "pending",
+                });
+            } else {
+                response_body = jsonRpcError(
+                    request.id(),
+                    -32000,
+                    "Blocked by policy",
+                    {
+                        {"trace_id", trace_id},
+                        {"reason", decision.reason},
+                        {"risk_level", decision.risk_level},
+                    });
+                storage_->insertToolCallEvent({
+                    trace_id,
+                    "policy_decision",
+                    {
+                        {"decision", policy::toString(decision.action)},
+                        {"reason", decision.reason},
+                        {"risk_level", decision.risk_level},
+                        {"tool_name", tool_name},
+                    },
+                });
+            }
         }
     } catch (const std::exception&) {
         response_body = jsonRpcError(
@@ -257,8 +293,8 @@ std::string HttpServer::handleToolsCall(const mcp::JsonRpcRequest& request) cons
 
     storage_->insertToolCallTrace({
         trace_id,
-        "unknown_agent",
-        "mcpguard",
+        kDefaultAgentName,
+        kServerName,
         tool_name,
         policy::toString(decision.action),
         decision.risk_level,

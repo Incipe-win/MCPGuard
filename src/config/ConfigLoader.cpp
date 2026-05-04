@@ -89,6 +89,24 @@ AppConfig ConfigLoader::load(const std::filesystem::path& path) const {
             assignIfPresent(mysql, "password", config.mysql.password);
         }
 
+        if (document.contains("redis")) {
+            const auto& redis = document.at("redis");
+            if (!redis.is_object()) {
+                throw std::runtime_error("redis must be an object");
+            }
+            assignIfPresent(redis, "enabled", config.redis.enabled);
+            assignIfPresent(redis, "host", config.redis.host);
+            assignIfPresent(redis, "port", config.redis.port);
+        }
+
+        if (document.contains("rate_limit")) {
+            const auto& rate_limit = document.at("rate_limit");
+            if (!rate_limit.is_object()) {
+                throw std::runtime_error("rate_limit must be an object");
+            }
+            assignIfPresent(rate_limit, "tool_calls_per_minute", config.rate_limit.tool_calls_per_minute);
+        }
+
         if (document.contains("rules")) {
             const auto& rules = document.at("rules");
             if (!rules.is_array()) {
