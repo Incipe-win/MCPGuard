@@ -5,6 +5,7 @@
 
 #include <fstream>
 #include <stdexcept>
+#include <vector>
 
 namespace mcpguard::config {
 namespace {
@@ -14,6 +15,36 @@ void assignIfPresent(const nlohmann::json& object, const char* key, T& target) {
     if (object.contains(key)) {
         target = object.at(key).get<T>();
     }
+}
+
+std::vector<std::string> readStringList(const nlohmann::json& object, const char* key) {
+    if (!object.contains(key)) {
+        return {};
+    }
+    if (!object.at(key).is_array()) {
+        throw std::runtime_error(fmt::format("{} must be an array", key));
+    }
+    return object.at(key).get<std::vector<std::string>>();
+}
+
+policy::PolicyRule parsePolicyRule(const nlohmann::json& value) {
+    if (!value.is_object()) {
+        throw std::runtime_error("policy rule must be an object");
+    }
+    if (!value.contains("tool") || !value.at("tool").is_string()) {
+        throw std::runtime_error("policy rule missing string tool");
+    }
+    if (!value.contains("action") || !value.at("action").is_string()) {
+        throw std::runtime_error("policy rule missing string action");
+    }
+
+    policy::PolicyRule rule;
+    rule.tool = value.at("tool").get<std::string>();
+    rule.action = policy::policyActionFromString(value.at("action").get<std::string>());
+    assignIfPresent(value, "reason", rule.reason);
+    rule.allow_paths = readStringList(value, "allow_paths");
+    rule.deny_patterns = readStringList(value, "deny_patterns");
+    return rule;
 }
 
 }  // namespace
@@ -43,6 +74,17 @@ AppConfig ConfigLoader::load(const std::filesystem::path& path) const {
                 throw std::runtime_error("log must be an object");
             }
             assignIfPresent(log, "level", config.log.level);
+        }
+
+        if (document.contains("rules")) {
+            const auto& rules = document.at("rules");
+            if (!rules.is_array()) {
+                throw std::runtime_error("rules must be an array");
+            }
+            config.rules.reserve(rules.size());
+            for (const auto& rule : rules) {
+                config.rules.push_back(parsePolicyRule(rule));
+            }
         }
 
         return config;

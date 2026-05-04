@@ -5,5 +5,23 @@
   },
   "log": {
     "level": "info"
-  }
+  },
+  "rules": [
+    {
+      "tool": "shell.run",
+      "action": "block",
+      "reason": "Shell execution is disabled by default"
+    },
+    {
+      "tool": "filesystem.read_file",
+      "action": "allow",
+      "allow_paths": ["./workspace"],
+      "deny_patterns": [".env", "id_rsa", "secrets", "*.pem"]
+    },
+    {
+      "tool": "filesystem.write_file",
+      "action": "require_approval",
+      "reason": "Writing files requires approval"
+    }
+  ]
 }

@@ -3,6 +3,7 @@ set_version("0.1.0")
 set_languages("c++20")
 
 add_rules("mode.debug", "mode.release")
+add_rules("plugin.compile_commands.autoupdate", {outputdir = ".", lsp = "clangd"})
 
 add_requires("nlohmann_json")
 add_requires("spdlog")
@@ -10,6 +11,7 @@ add_requires("fmt")
 
 target("mcpguard")
     set_kind("binary")
+    set_rundir(os.projectdir())
     add_files("src/*.cpp")
     add_files("src/**/*.cpp")
     add_includedirs("include")

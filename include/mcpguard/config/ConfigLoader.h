@@ -1,7 +1,9 @@
 #pragma once
 
 #include <filesystem>
+#include <mcpguard/policy/PolicyRule.h>
 #include <string>
+#include <vector>
 
 namespace mcpguard::config {
 
@@ -17,6 +19,7 @@ struct LogConfig {
 struct AppConfig {
     ServerConfig server;
     LogConfig log;
+    std::vector<policy::PolicyRule> rules;
 };
 
 class ConfigLoader {

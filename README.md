@@ -10,8 +10,15 @@ This repository is currently in the project skeleton phase. Complex gateway and 
 - Minimal `mcpguard` CLI with:
   - `mcpguard version`
   - `mcpguard help`
+  - `mcpguard parse-json <file>`
+  - `mcpguard check-policy <file> --config <config>`
 - `Logger` wrapper around spdlog.
 - `ConfigLoader` for reading `config/mcpguard.json`.
+- MCP JSON-RPC request and response models.
+- `tools/list` and `tools/call` request parsing.
+- `ToolCall` model extraction from `tools/call` requests.
+- Policy engine decisions: `allow`, `block`, and `require_approval`.
+- Fail-close policy behavior for unknown tools.
 - JSON configuration using nlohmann_json.
 - fmt available for formatted errors and future diagnostics.
 
@@ -21,11 +28,15 @@ This repository is currently in the project skeleton phase. Complex gateway and 
 xmake
 ```
 
+Running `xmake` also keeps `compile_commands.json` updated for clangd-based editors such as VSCode.
+
 ## Run
 
 ```sh
 xmake run mcpguard version
 xmake run mcpguard help
+xmake run mcpguard parse-json examples/tool_call.json
+xmake run mcpguard check-policy examples/tool_call.json --config config/mcpguard.json
 ```
 
 ## Configuration
@@ -46,9 +57,9 @@ Default configuration lives at `config/mcpguard.json`.
 
 ## Roadmap
 
-- Add MCP JSON-RPC request models.
+- Expand MCP JSON-RPC models with more protocol message types.
 - Add gateway process and listener skeleton.
-- Add policy engine interfaces for allow, deny, and audit decisions.
+- Add richer policy conditions and audit decisions.
 - Add command and filesystem risk classifiers.
 - Add secret detection hooks for request and response payloads.
 - Add audit log persistence.

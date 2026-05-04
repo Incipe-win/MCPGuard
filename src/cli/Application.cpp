@@ -1,11 +1,16 @@
 #include <mcpguard/cli/Application.h>
 
+#include <mcpguard/mcp/JsonRpcRequest.h>
+#include <mcpguard/mcp/ToolCall.h>
+#include <mcpguard/policy/PolicyAction.h>
+#include <mcpguard/policy/PolicyEngine.h>
 #include <mcpguard/util/Logger.h>
 #include <mcpguard/version.h>
 
 #include <fmt/format.h>
 
 #include <exception>
+#include <filesystem>
 #include <iostream>
 
 namespace mcpguard::cli {
@@ -33,6 +38,14 @@ int Application::run() {
         return printHelp();
     }
 
+    if (command == "parse-json") {
+        return parseJsonFile();
+    }
+
+    if (command == "check-policy") {
+        return checkPolicyFile();
+    }
+
     return printUnknownCommand(command);
 }
 
@@ -56,11 +69,84 @@ int Application::printHelp() const {
         << "MCPGuard - runtime security gateway for AI Agent / MCP\n\n"
         << "Usage:\n"
         << "  mcpguard version\n"
-        << "  mcpguard help\n\n"
+        << "  mcpguard help\n"
+        << "  mcpguard parse-json <file>\n"
+        << "  mcpguard check-policy <file> --config <config>\n\n"
         << "Commands:\n"
-        << "  version  Print MCPGuard version\n"
-        << "  help     Show this help message\n";
+        << "  version       Print MCPGuard version\n"
+        << "  help          Show this help message\n"
+        << "  parse-json    Parse an MCP JSON-RPC request file\n"
+        << "  check-policy  Evaluate a tools/call request against policy rules\n";
     return 0;
+}
+
+int Application::parseJsonFile() const {
+    if (arguments_.size() < 3) {
+        std::cerr << "Missing JSON file path\n\n";
+        printHelp();
+        return 1;
+    }
+
+    try {
+        const auto request = mcp::JsonRpcRequest::parseFile(arguments_[2]);
+
+        if (!request.isToolsList() && !request.isToolsCall()) {
+            std::cerr << fmt::format("Unsupported MCP method: {}\n", request.method());
+            return 1;
+        }
+
+        std::cout << fmt::format("method: {}\n", request.method());
+
+        if (request.isToolsCall()) {
+            const auto tool_call = mcp::ToolCall::fromRequest(request);
+            std::cout << fmt::format("tool name: {}\n", tool_call.toolName());
+            std::cout << fmt::format("arguments: {}\n", tool_call.arguments().dump());
+        }
+
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << fmt::format("parse-json failed: {}\n", error.what());
+        return 1;
+    }
+}
+
+int Application::checkPolicyFile() const {
+    if (arguments_.size() < 3) {
+        std::cerr << "Missing JSON file path\n\n";
+        printHelp();
+        return 1;
+    }
+
+    auto config_path = std::filesystem::path{"config/mcpguard.json"};
+    for (std::size_t index = 3; index < arguments_.size(); ++index) {
+        if (arguments_[index] != "--config") {
+            std::cerr << fmt::format("Unknown check-policy option: {}\n", arguments_[index]);
+            return 1;
+        }
+        if (index + 1 >= arguments_.size()) {
+            std::cerr << "Missing value for --config\n";
+            return 1;
+        }
+        config_path = arguments_[index + 1];
+        ++index;
+    }
+
+    try {
+        const auto app_config = config::ConfigLoader{}.load(config_path);
+        const auto request = mcp::JsonRpcRequest::parseFile(arguments_[2]);
+        const auto tool_call = mcp::ToolCall::fromRequest(request);
+        const auto decision = policy::PolicyEngine{app_config.rules}.evaluate(tool_call);
+
+        std::cout << fmt::format("tool name: {}\n", tool_call.toolName());
+        std::cout << fmt::format("action: {}\n", policy::toString(decision.action));
+        std::cout << fmt::format("reason: {}\n", decision.reason);
+        std::cout << fmt::format("matched rule: {}\n", decision.matched_rule.empty() ? "(none)" : decision.matched_rule);
+        std::cout << fmt::format("risk level: {}\n", decision.risk_level);
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << fmt::format("check-policy failed: {}\n", error.what());
+        return 1;
+    }
 }
 
 int Application::printUnknownCommand(const std::string& command) const {
