@@ -1,5 +1,7 @@
 #include <mcpguard/policy/PolicyEngine.h>
 
+#include <mcpguard/scanner/SecretScanner.h>
+
 #include <algorithm>
 #include <array>
 #include <string_view>
@@ -20,12 +22,25 @@ std::string normalizePattern(std::string pattern) {
     return pattern;
 }
 
+bool isDirectBlockFinding(const scanner::SecretFinding& finding) {
+    return finding.type == "ssh_private_key" || finding.type == "id_rsa" || finding.type == "env_file";
+}
+
+bool isHighSeverityFinding(const scanner::SecretFinding& finding) {
+    return finding.severity == "high";
+}
+
+std::string secretReason(const scanner::SecretFinding& finding, std::string_view prefix) {
+    return std::string{prefix} + ": " + finding.type + " " + finding.masked_value;
+}
+
 }  // namespace
 
 PolicyEngine::PolicyEngine(std::vector<PolicyRule> rules) : rules_(std::move(rules)) {}
 
 PolicyDecision PolicyEngine::evaluate(const mcp::ToolCall& tool_call) const {
     const auto* rule = findRule(tool_call.toolName());
+    const auto secret_findings = scanner::SecretScanner{}.scan(tool_call.arguments().dump());
 
     if (rule && rule->action == PolicyAction::Block) {
         return PolicyDecision{
@@ -33,6 +48,17 @@ PolicyDecision PolicyEngine::evaluate(const mcp::ToolCall& tool_call) const {
             rule->reason.empty() ? "Matched policy rule" : rule->reason,
             rule->tool,
             riskLevelForAction(rule->action),
+        };
+    }
+
+    const auto direct_block_finding =
+        std::find_if(secret_findings.begin(), secret_findings.end(), isDirectBlockFinding);
+    if (direct_block_finding != secret_findings.end()) {
+        return PolicyDecision{
+            PolicyAction::Block,
+            secretReason(*direct_block_finding, "Blocked by secret scanner"),
+            rule ? rule->tool : std::string{},
+            "high",
         };
     }
 
@@ -51,6 +77,17 @@ PolicyDecision PolicyEngine::evaluate(const mcp::ToolCall& tool_call) const {
             PolicyAction::Block,
             "No matching policy rule; fail-close",
             {},
+            "high",
+        };
+    }
+
+    const auto high_severity_finding =
+        std::find_if(secret_findings.begin(), secret_findings.end(), isHighSeverityFinding);
+    if (high_severity_finding != secret_findings.end() && rule->action == PolicyAction::Allow) {
+        return PolicyDecision{
+            PolicyAction::RequireApproval,
+            secretReason(*high_severity_finding, "Secret scanner requires approval"),
+            rule->tool,
             "high",
         };
     }

@@ -4,6 +4,7 @@
 #include <mcpguard/mcp/ToolCall.h>
 #include <mcpguard/policy/PolicyAction.h>
 #include <mcpguard/policy/PolicyEngine.h>
+#include <mcpguard/scanner/SecretScanner.h>
 #include <mcpguard/util/Logger.h>
 #include <mcpguard/version.h>
 
@@ -11,7 +12,9 @@
 
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 
 namespace mcpguard::cli {
 
@@ -46,6 +49,10 @@ int Application::run() {
         return checkPolicyFile();
     }
 
+    if (command == "scan-secret") {
+        return scanSecretFile();
+    }
+
     return printUnknownCommand(command);
 }
 
@@ -71,12 +78,14 @@ int Application::printHelp() const {
         << "  mcpguard version\n"
         << "  mcpguard help\n"
         << "  mcpguard parse-json <file>\n"
-        << "  mcpguard check-policy <file> --config <config>\n\n"
+        << "  mcpguard check-policy <file> --config <config>\n"
+        << "  mcpguard scan-secret <file>\n\n"
         << "Commands:\n"
         << "  version       Print MCPGuard version\n"
         << "  help          Show this help message\n"
         << "  parse-json    Parse an MCP JSON-RPC request file\n"
-        << "  check-policy  Evaluate a tools/call request against policy rules\n";
+        << "  check-policy  Evaluate a tools/call request against policy rules\n"
+        << "  scan-secret   Scan a file and print masked secret findings\n";
     return 0;
 }
 
@@ -99,8 +108,9 @@ int Application::parseJsonFile() const {
 
         if (request.isToolsCall()) {
             const auto tool_call = mcp::ToolCall::fromRequest(request);
+            const auto arguments = scanner::SecretScanner{}.redact(tool_call.arguments().dump());
             std::cout << fmt::format("tool name: {}\n", tool_call.toolName());
-            std::cout << fmt::format("arguments: {}\n", tool_call.arguments().dump());
+            std::cout << fmt::format("arguments: {}\n", arguments);
         }
 
         return 0;
@@ -145,6 +155,36 @@ int Application::checkPolicyFile() const {
         return 0;
     } catch (const std::exception& error) {
         std::cerr << fmt::format("check-policy failed: {}\n", error.what());
+        return 1;
+    }
+}
+
+int Application::scanSecretFile() const {
+    if (arguments_.size() < 3) {
+        std::cerr << "Missing file path\n\n";
+        printHelp();
+        return 1;
+    }
+
+    try {
+        std::ifstream input(arguments_[2]);
+        if (!input.is_open()) {
+            std::cerr << fmt::format("scan-secret failed: failed to open file: {}\n", arguments_[2]);
+            return 1;
+        }
+
+        const auto content = std::string{std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
+        const auto findings = scanner::SecretScanner{}.scan(content);
+
+        std::cout << fmt::format("findings: {}\n", findings.size());
+        for (const auto& finding : findings) {
+            std::cout << fmt::format("type: {}\n", finding.type);
+            std::cout << fmt::format("severity: {}\n", finding.severity);
+            std::cout << fmt::format("masked value: {}\n", finding.masked_value);
+        }
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << fmt::format("scan-secret failed: {}\n", error.what());
         return 1;
     }
 }

@@ -1,0 +1,12 @@
+{
+  "jsonrpc": "2.0",
+  "id": 7,
+  "method": "tools/call",
+  "params": {
+    "name": "filesystem.read_file",
+    "arguments": {
+      "path": "./workspace/data.txt",
+      "note": "sk-1234567890abcdef"
+    }
+  }
+}
