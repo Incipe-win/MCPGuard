@@ -4,6 +4,7 @@
 #include <mcpguard/mcp/ToolCall.h>
 #include <mcpguard/policy/PolicyAction.h>
 #include <mcpguard/policy/PolicyEngine.h>
+#include <mcpguard/proxy/HttpServer.h>
 #include <mcpguard/scanner/SecretScanner.h>
 #include <mcpguard/util/Logger.h>
 #include <mcpguard/version.h>
@@ -15,6 +16,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <utility>
 
 namespace mcpguard::cli {
 
@@ -53,6 +55,10 @@ int Application::run() {
         return scanSecretFile();
     }
 
+    if (command == "proxy") {
+        return runProxy();
+    }
+
     return printUnknownCommand(command);
 }
 
@@ -79,13 +85,15 @@ int Application::printHelp() const {
         << "  mcpguard help\n"
         << "  mcpguard parse-json <file>\n"
         << "  mcpguard check-policy <file> --config <config>\n"
-        << "  mcpguard scan-secret <file>\n\n"
+        << "  mcpguard scan-secret <file>\n"
+        << "  mcpguard proxy --config <config>\n\n"
         << "Commands:\n"
         << "  version       Print MCPGuard version\n"
         << "  help          Show this help message\n"
         << "  parse-json    Parse an MCP JSON-RPC request file\n"
         << "  check-policy  Evaluate a tools/call request against policy rules\n"
-        << "  scan-secret   Scan a file and print masked secret findings\n";
+        << "  scan-secret   Scan a file and print masked secret findings\n"
+        << "  proxy         Run the MCP JSON-RPC HTTP proxy\n";
     return 0;
 }
 
@@ -185,6 +193,32 @@ int Application::scanSecretFile() const {
         return 0;
     } catch (const std::exception& error) {
         std::cerr << fmt::format("scan-secret failed: {}\n", error.what());
+        return 1;
+    }
+}
+
+int Application::runProxy() const {
+    auto config_path = std::filesystem::path{"config/mcpguard.json"};
+    for (std::size_t index = 2; index < arguments_.size(); ++index) {
+        if (arguments_[index] != "--config") {
+            std::cerr << fmt::format("Unknown proxy option: {}\n", arguments_[index]);
+            return 1;
+        }
+        if (index + 1 >= arguments_.size()) {
+            std::cerr << "Missing value for --config\n";
+            return 1;
+        }
+        config_path = arguments_[index + 1];
+        ++index;
+    }
+
+    try {
+        auto app_config = config::ConfigLoader{}.load(config_path);
+        util::Logger::init(app_config.log.level);
+        proxy::HttpServer{std::move(app_config)}.run();
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << fmt::format("proxy failed: {}\n", error.what());
         return 1;
     }
 }

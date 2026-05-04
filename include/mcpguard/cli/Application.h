@@ -20,6 +20,7 @@ private:
     int parseJsonFile() const;
     int checkPolicyFile() const;
     int scanSecretFile() const;
+    int runProxy() const;
     int printUnknownCommand(const std::string& command) const;
 
     std::vector<std::string> arguments_;
