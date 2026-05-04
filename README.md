@@ -29,6 +29,8 @@ This repository is currently in the project skeleton phase. Complex gateway and 
 - MySQL trace storage when `libmysqlclient` is available; ConsoleStorage fallback when MySQL is disabled or unavailable.
 - Rate limiter abstraction with Redis+hiredis support when available and InMemoryRateLimiter fallback.
 - Per-minute tool-call rate limiting by `agent_name + tool_name`.
+- Event publishing abstraction for security events.
+- Console and storage-backed event publishers for MCP tool-call events.
 - JSON configuration using nlohmann_json.
 - fmt available for formatted errors and future diagnostics.
 
@@ -55,6 +57,8 @@ Redis rate limiting is an optional enhancement. If hiredis is not available at b
 ```sh
 sudo apt install libhiredis-dev
 ```
+
+Event publishing currently supports console logs and storage-backed events through `tool_call_events`. Kafka / Redpanda publishing is intentionally not implemented yet; `KafkaEventPublisher` is present only as a disabled placeholder so the interface boundary is explicit.
 
 ## Run
 
@@ -114,6 +118,17 @@ Initialize the storage schema with:
 mysql -u mcpguard -p mcpguard < migrations/001_init.sql
 ```
 
+## Security Events
+
+The proxy publishes these event types during `tools/call` handling:
+
+- `mcp.tool.call.started`
+- `mcp.tool.call.allowed`
+- `mcp.tool.call.blocked`
+- `mcp.secret.detected`
+- `mcp.approval.required`
+- `mcp.rate_limit.blocked`
+
 ## Roadmap
 
 - Expand MCP JSON-RPC models with more protocol message types.
@@ -122,5 +137,6 @@ mysql -u mcpguard -p mcpguard < migrations/001_init.sql
 - Add command and filesystem risk classifiers.
 - Expand secret scanning to request and response payloads.
 - Add audit log persistence.
+- Add Kafka / Redpanda event publisher.
 - Add replay tooling for captured MCP tool calls.
 - Add unit tests for config, CLI, and policy primitives.

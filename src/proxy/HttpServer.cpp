@@ -3,6 +3,9 @@
 #include <mcpguard/executor/DemoToolExecutor.h>
 #include <mcpguard/mcp/JsonRpcResponse.h>
 #include <mcpguard/mcp/ToolCall.h>
+#include <mcpguard/mq/ConsoleEventPublisher.h>
+#include <mcpguard/mq/SecurityEvent.h>
+#include <mcpguard/mq/StorageEventPublisher.h>
 #include <mcpguard/policy/PolicyAction.h>
 #include <mcpguard/policy/PolicyEngine.h>
 #include <mcpguard/redis/RateLimiterFactory.h>
@@ -18,6 +21,7 @@
 #include <chrono>
 #include <cstdint>
 #include <exception>
+#include <memory>
 #include <string>
 #include <utility>
 
@@ -84,7 +88,10 @@ nlohmann::json redactedArgumentsJson(const scanner::SecretScanner& secret_scanne
 HttpServer::HttpServer(config::AppConfig config)
     : config_(std::move(config)),
       storage_(storage::createStorage(config_)),
-      rate_limiter_(redis::createRateLimiter(config_)) {}
+      rate_limiter_(redis::createRateLimiter(config_)) {
+    event_publishers_.push_back(std::make_shared<mq::ConsoleEventPublisher>());
+    event_publishers_.push_back(std::make_shared<mq::StorageEventPublisher>(storage_));
+}
 
 void HttpServer::run() {
     net::io_context io_context{1};
@@ -169,6 +176,17 @@ std::string HttpServer::handleToolsCall(const mcp::JsonRpcRequest& request) cons
         tool_name = tool_call.toolName();
         const auto rate_limit_key = fmt::format("agent:{}:tool:{}", kDefaultAgentName, tool_name);
 
+        publishEvent(
+            trace_id,
+            "mcp.tool.call.started",
+            "info",
+            {
+                {"agent_name", kDefaultAgentName},
+                {"server_name", kServerName},
+                {"method", request.method()},
+                {"tool_name", tool_name},
+            });
+
         if (!rate_limiter_->allow(rate_limit_key, config_.rate_limit.tool_calls_per_minute, 60)) {
             decision = policy::PolicyDecision{
                 policy::PolicyAction::Block,
@@ -185,16 +203,28 @@ std::string HttpServer::handleToolsCall(const mcp::JsonRpcRequest& request) cons
                     {"reason", decision.reason},
                     {"risk_level", decision.risk_level},
                 });
-            storage_->insertToolCallEvent({
+            publishEvent(
                 trace_id,
-                "rate_limit_exceeded",
+                "mcp.rate_limit.blocked",
+                "high",
                 {
                     {"agent_name", kDefaultAgentName},
                     {"tool_name", tool_name},
                     {"limit", config_.rate_limit.tool_calls_per_minute},
                     {"window_seconds", 60},
-                },
-            });
+                    {"reason", decision.reason},
+                });
+            publishEvent(
+                trace_id,
+                "mcp.tool.call.blocked",
+                "high",
+                {
+                    {"agent_name", kDefaultAgentName},
+                    {"tool_name", tool_name},
+                    {"decision", policy::toString(decision.action)},
+                    {"reason", decision.reason},
+                    {"risk_level", decision.risk_level},
+                });
         } else {
             const auto secret_scanner = scanner::SecretScanner{};
             const auto secret_findings = secret_scanner.scan(tool_call.arguments().dump());
@@ -206,15 +236,16 @@ std::string HttpServer::handleToolsCall(const mcp::JsonRpcRequest& request) cons
                     "Secret detected in tool call arguments",
                     finding.masked_value,
                 });
-                storage_->insertToolCallEvent({
+                publishEvent(
                     trace_id,
-                    "secret_detected",
+                    "mcp.secret.detected",
+                    finding.severity,
                     {
                         {"type", finding.type},
                         {"severity", finding.severity},
                         {"masked_value", finding.masked_value},
-                    },
-                });
+                        {"tool_name", tool_name},
+                    });
             }
 
             decision = policy::PolicyEngine{config_.rules}.evaluate(tool_call);
@@ -222,6 +253,17 @@ std::string HttpServer::handleToolsCall(const mcp::JsonRpcRequest& request) cons
             if (decision.action == policy::PolicyAction::Allow) {
                 response_body =
                     mcp::JsonRpcResponse::success(request.id(), executor::DemoToolExecutor{}.execute(tool_call)).toJson().dump();
+                publishEvent(
+                    trace_id,
+                    "mcp.tool.call.allowed",
+                    "low",
+                    {
+                        {"agent_name", kDefaultAgentName},
+                        {"tool_name", tool_name},
+                        {"decision", policy::toString(decision.action)},
+                        {"reason", decision.reason},
+                        {"risk_level", decision.risk_level},
+                    });
             } else if (decision.action == policy::PolicyAction::RequireApproval) {
                 response_body = jsonRpcError(
                     request.id(),
@@ -232,16 +274,17 @@ std::string HttpServer::handleToolsCall(const mcp::JsonRpcRequest& request) cons
                         {"reason", decision.reason},
                         {"risk_level", decision.risk_level},
                     });
-                storage_->insertToolCallEvent({
+                publishEvent(
                     trace_id,
-                    "policy_decision",
+                    "mcp.approval.required",
+                    "medium",
                     {
+                        {"agent_name", kDefaultAgentName},
                         {"decision", policy::toString(decision.action)},
                         {"reason", decision.reason},
                         {"risk_level", decision.risk_level},
                         {"tool_name", tool_name},
-                    },
-                });
+                    });
                 storage_->insertApprovalRequest({
                     trace_id,
                     tool_name,
@@ -258,16 +301,17 @@ std::string HttpServer::handleToolsCall(const mcp::JsonRpcRequest& request) cons
                         {"reason", decision.reason},
                         {"risk_level", decision.risk_level},
                     });
-                storage_->insertToolCallEvent({
+                publishEvent(
                     trace_id,
-                    "policy_decision",
+                    "mcp.tool.call.blocked",
+                    "high",
                     {
+                        {"agent_name", kDefaultAgentName},
                         {"decision", policy::toString(decision.action)},
                         {"reason", decision.reason},
                         {"risk_level", decision.risk_level},
                         {"tool_name", tool_name},
-                    },
-                });
+                    });
             }
         }
     } catch (const std::exception&) {
@@ -277,6 +321,17 @@ std::string HttpServer::handleToolsCall(const mcp::JsonRpcRequest& request) cons
             "Invalid tools/call request",
             {
                 {"trace_id", trace_id},
+                {"reason", decision.reason},
+                {"risk_level", decision.risk_level},
+            });
+        publishEvent(
+            trace_id,
+            "mcp.tool.call.blocked",
+            "high",
+            {
+                {"agent_name", kDefaultAgentName},
+                {"tool_name", tool_name},
+                {"decision", policy::toString(decision.action)},
                 {"reason", decision.reason},
                 {"risk_level", decision.risk_level},
             });
@@ -302,6 +357,19 @@ std::string HttpServer::handleToolsCall(const mcp::JsonRpcRequest& request) cons
     });
 
     return response_body;
+}
+
+void HttpServer::publishEvent(
+    const std::string& trace_id,
+    const std::string& event_type,
+    const std::string& severity,
+    nlohmann::json payload_json) const {
+    const auto event = mq::makeSecurityEvent(trace_id, event_type, severity, std::move(payload_json));
+    for (const auto& publisher : event_publishers_) {
+        if (publisher) {
+            publisher->publish(event);
+        }
+    }
 }
 
 std::string HttpServer::makeTraceId() {
