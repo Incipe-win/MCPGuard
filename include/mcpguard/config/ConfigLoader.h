@@ -16,9 +16,19 @@ struct LogConfig {
     std::string level{"info"};
 };
 
+struct MysqlConfig {
+    bool enabled{false};
+    std::string host{"127.0.0.1"};
+    int port{3306};
+    std::string database{"mcpguard"};
+    std::string user{"mcpguard"};
+    std::string password{"mcpguard"};
+};
+
 struct AppConfig {
     ServerConfig server;
     LogConfig log;
+    MysqlConfig mysql;
     std::vector<policy::PolicyRule> rules;
 };
 

@@ -25,6 +25,8 @@ This repository is currently in the project skeleton phase. Complex gateway and 
 - Policy integration that blocks private key, `id_rsa`, and `.env` findings and upgrades high-risk findings to `require_approval`.
 - Minimal MCP JSON-RPC HTTP proxy using Boost.Asio / Boost.Beast.
 - Demo tool executor for `tools/list` and mock `tools/call` results.
+- Storage abstraction for tool-call traces, events, security incidents, and approval requests.
+- MySQL trace storage when `libmysqlclient` is available; ConsoleStorage fallback when MySQL is disabled or unavailable.
 - JSON configuration using nlohmann_json.
 - fmt available for formatted errors and future diagnostics.
 
@@ -37,6 +39,14 @@ xmake
 Running `xmake` also keeps `compile_commands.json` updated for clangd-based editors such as VSCode.
 
 Boost is declared in `xmake.lua`. In this environment xmake resolves the system Boost installation. If your system does not have Boost headers/libraries, install them with your OS package manager, for example `sudo apt install libboost-all-dev` on Debian/Ubuntu, or let xmake fetch the declared package.
+
+MySQL storage uses the system MySQL C client when `/usr/include/mysql/mysql.h` and `libmysqlclient.so` are available. On Debian/Ubuntu install it with:
+
+```sh
+sudo apt install default-libmysqlclient-dev
+```
+
+If the MySQL client library is not available at build time, MCPGuard still builds with ConsoleStorage. If MySQL is enabled in config but the server connection fails at runtime, the proxy logs a warning and falls back to ConsoleStorage instead of crashing.
 
 ## Run
 
@@ -68,8 +78,24 @@ Default configuration lives at `config/mcpguard.json`.
   },
   "log": {
     "level": "info"
+  },
+  "mysql": {
+    "enabled": true,
+    "host": "127.0.0.1",
+    "port": 3306,
+    "database": "mcpguard",
+    "user": "mcpguard",
+    "password": "mcpguard"
   }
 }
+```
+
+## MySQL Schema
+
+Initialize the storage schema with:
+
+```sh
+mysql -u mcpguard -p mcpguard < migrations/001_init.sql
 ```
 
 ## Roadmap

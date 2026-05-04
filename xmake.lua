@@ -17,5 +17,11 @@ target("mcpguard")
     add_files("src/**/*.cpp")
     add_includedirs("include")
     add_packages("nlohmann_json", "spdlog", "fmt", "boost")
+    if os.isfile("/usr/include/mysql/mysql.h") and os.isfile("/usr/lib/x86_64-linux-gnu/libmysqlclient.so") then
+        add_defines("MCPGUARD_WITH_MYSQL")
+        add_includedirs("/usr/include/mysql")
+        add_linkdirs("/usr/lib/x86_64-linux-gnu")
+        add_links("mysqlclient", "zstd", "ssl", "crypto", "resolv", "m")
+    end
     add_defines('MCPGUARD_VERSION="0.1.0"')
     set_warnings("all")

@@ -2,7 +2,9 @@
 
 #include <mcpguard/config/ConfigLoader.h>
 #include <mcpguard/mcp/JsonRpcRequest.h>
+#include <mcpguard/storage/Storage.h>
 
+#include <memory>
 #include <string>
 
 namespace mcpguard::proxy {
@@ -19,6 +21,7 @@ private:
     static std::string makeTraceId();
 
     config::AppConfig config_;
+    std::shared_ptr<storage::Storage> storage_;
 };
 
 }  // namespace mcpguard::proxy

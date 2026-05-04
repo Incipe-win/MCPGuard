@@ -6,6 +6,7 @@
 #include <mcpguard/policy/PolicyAction.h>
 #include <mcpguard/policy/PolicyEngine.h>
 #include <mcpguard/scanner/SecretScanner.h>
+#include <mcpguard/storage/StorageFactory.h>
 #include <mcpguard/util/Logger.h>
 
 #include <boost/asio.hpp>
@@ -65,9 +66,19 @@ void logToolCall(
         latency_ms);
 }
 
+nlohmann::json redactedArgumentsJson(const scanner::SecretScanner& secret_scanner, const nlohmann::json& arguments) {
+    const auto redacted_text = secret_scanner.redact(arguments.dump());
+    auto redacted_json = nlohmann::json::parse(redacted_text, nullptr, false);
+    if (redacted_json.is_discarded()) {
+        return {{"redacted", redacted_text}};
+    }
+    return redacted_json;
+}
+
 }  // namespace
 
-HttpServer::HttpServer(config::AppConfig config) : config_(std::move(config)) {}
+HttpServer::HttpServer(config::AppConfig config)
+    : config_(std::move(config)), storage_(storage::createStorage(config_)) {}
 
 void HttpServer::run() {
     net::io_context io_context{1};
@@ -151,8 +162,26 @@ std::string HttpServer::handleToolsCall(const mcp::JsonRpcRequest& request) cons
         const auto tool_call = mcp::ToolCall::fromRequest(request);
         tool_name = tool_call.toolName();
 
-        const auto secret_findings = scanner::SecretScanner{}.scan(tool_call.arguments().dump());
-        (void)secret_findings;
+        const auto secret_scanner = scanner::SecretScanner{};
+        const auto secret_findings = secret_scanner.scan(tool_call.arguments().dump());
+        for (const auto& finding : secret_findings) {
+            storage_->insertSecurityIncident({
+                trace_id,
+                finding.type,
+                finding.severity,
+                "Secret detected in tool call arguments",
+                finding.masked_value,
+            });
+            storage_->insertToolCallEvent({
+                trace_id,
+                "secret_detected",
+                {
+                    {"type", finding.type},
+                    {"severity", finding.severity},
+                    {"masked_value", finding.masked_value},
+                },
+            });
+        }
 
         decision = policy::PolicyEngine{config_.rules}.evaluate(tool_call);
 
@@ -168,6 +197,22 @@ std::string HttpServer::handleToolsCall(const mcp::JsonRpcRequest& request) cons
                     {"reason", decision.reason},
                     {"risk_level", decision.risk_level},
                 });
+            storage_->insertToolCallEvent({
+                trace_id,
+                "policy_decision",
+                {
+                    {"decision", policy::toString(decision.action)},
+                    {"reason", decision.reason},
+                    {"risk_level", decision.risk_level},
+                    {"tool_name", tool_name},
+                },
+            });
+            storage_->insertApprovalRequest({
+                trace_id,
+                tool_name,
+                redactedArgumentsJson(secret_scanner, tool_call.arguments()),
+                "pending",
+            });
         } else {
             response_body = jsonRpcError(
                 request.id(),
@@ -178,6 +223,16 @@ std::string HttpServer::handleToolsCall(const mcp::JsonRpcRequest& request) cons
                     {"reason", decision.reason},
                     {"risk_level", decision.risk_level},
                 });
+            storage_->insertToolCallEvent({
+                trace_id,
+                "policy_decision",
+                {
+                    {"decision", policy::toString(decision.action)},
+                    {"reason", decision.reason},
+                    {"risk_level", decision.risk_level},
+                    {"tool_name", tool_name},
+                },
+            });
         }
     } catch (const std::exception&) {
         response_body = jsonRpcError(
@@ -191,13 +246,24 @@ std::string HttpServer::handleToolsCall(const mcp::JsonRpcRequest& request) cons
             });
     }
 
+    const auto latency_ms = elapsedMillis(start);
     logToolCall(
         trace_id,
         request.method(),
         tool_name,
         decision.action,
         decision.reason,
-        elapsedMillis(start));
+        latency_ms);
+
+    storage_->insertToolCallTrace({
+        trace_id,
+        "unknown_agent",
+        "mcpguard",
+        tool_name,
+        policy::toString(decision.action),
+        decision.risk_level,
+        static_cast<int>(latency_ms),
+    });
 
     return response_body;
 }

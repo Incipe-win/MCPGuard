@@ -76,6 +76,19 @@ AppConfig ConfigLoader::load(const std::filesystem::path& path) const {
             assignIfPresent(log, "level", config.log.level);
         }
 
+        if (document.contains("mysql")) {
+            const auto& mysql = document.at("mysql");
+            if (!mysql.is_object()) {
+                throw std::runtime_error("mysql must be an object");
+            }
+            assignIfPresent(mysql, "enabled", config.mysql.enabled);
+            assignIfPresent(mysql, "host", config.mysql.host);
+            assignIfPresent(mysql, "port", config.mysql.port);
+            assignIfPresent(mysql, "database", config.mysql.database);
+            assignIfPresent(mysql, "user", config.mysql.user);
+            assignIfPresent(mysql, "password", config.mysql.password);
+        }
+
         if (document.contains("rules")) {
             const auto& rules = document.at("rules");
             if (!rules.is_array()) {
