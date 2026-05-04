@@ -71,6 +71,14 @@ xmake run mcpguard scan-secret examples/tool_call.json
 xmake run mcpguard proxy --config config/mcpguard.json
 ```
 
+## Tests
+
+Unit tests are managed by xmake and use Catch2. They cover JSON-RPC parsing, policy decisions, secret scanning, and the in-memory rate limiter. Tests do not depend on real MySQL or Redis services.
+
+```sh
+xmake test
+```
+
 ## Proxy Smoke Test
 
 ```sh
